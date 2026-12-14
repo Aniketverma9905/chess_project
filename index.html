@@ -1,0 +1,465 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chess Master</title>
+
+<!-- Chess Rules Library -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: Arial, sans-serif;
+    background: linear-gradient(135deg, #141e30, #243b55);
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    color: white;
+    padding: 20px;
+}
+
+.container {
+    width: 100%;
+    max-width: 500px;
+    text-align: center;
+}
+
+h1 {
+    color: #facc15;
+    margin-bottom: 15px;
+}
+
+select {
+    padding: 10px;
+    border-radius: 8px;
+    margin: 10px;
+    font-size: 15px;
+}
+
+#status {
+    margin: 15px;
+    font-size: 18px;
+    font-weight: bold;
+}
+
+.board {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    width: 100%;
+    aspect-ratio: 1;
+    border: 5px solid #422d1b;
+}
+
+.square {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    aspect-ratio: 1;
+    font-size: clamp(23px, 7vw, 48px);
+    cursor: pointer;
+    user-select: none;
+}
+
+.light { background: #f0d9b5; }
+.dark { background: #b58863; }
+
+.selected {
+    background: #facc15 !important;
+}
+
+.valid {
+    box-shadow: inset 0 0 0 5px #22c55e;
+}
+
+.white-piece {
+    color: white;
+    text-shadow: 1px 2px 3px black;
+}
+
+.black-piece {
+    color: #171717;
+}
+
+.controls {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 18px;
+    flex-wrap: wrap;
+}
+
+button {
+    padding: 12px 18px;
+    border: none;
+    border-radius: 8px;
+    background: #f59e0b;
+    color: black;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+button:hover {
+    background: #facc15;
+}
+
+#history {
+    margin-top: 20px;
+    padding: 15px;
+    background: #1e293b;
+    border-radius: 10px;
+    line-height: 1.8;
+    word-break: break-word;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>♟ Chess Master ♟</h1>
+
+    <label for="mode">Choose Game Mode:</label>
+
+    <select id="mode" onchange="restartGame()">
+        <option value="computer">Play vs Computer</option>
+        <option value="friend">Play vs Friend</option>
+    </select>
+
+    <p id="status">White's Turn</p>
+
+    <div class="board" id="board"></div>
+
+    <div class="controls">
+        <button onclick="undoMove()">Undo</button>
+        <button onclick="restartGame()">Restart</button>
+    </div>
+
+    <div id="history">
+        <h3>Move History</h3>
+        <p id="moves">No moves yet</p>
+    </div>
+
+</div>
+
+<script>
+
+const chess = new Chess();
+
+const symbols = {
+    wk:"♔", wq:"♕", wr:"♖",
+    wb:"♗", wn:"♘", wp:"♙",
+    bk:"♚", bq:"♛", br:"♜",
+    bb:"♝", bn:"♞", bp:"♟"
+};
+
+let selected = null;
+let thinking = false;
+let computerTimer = null;
+
+const boardElement = document.getElementById("board");
+const statusElement = document.getElementById("status");
+const modeElement = document.getElementById("mode");
+
+function isComputerMode() {
+    return modeElement.value === "computer";
+}
+
+function isComputerTurn() {
+    return isComputerMode() && chess.turn() === "b";
+}
+
+function render() {
+
+    boardElement.innerHTML = "";
+
+    const position = chess.board();
+    const legalMoves = selected
+        ? chess.moves({
+            square: selected,
+            verbose: true
+        })
+        : [];
+
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+
+            const square = document.createElement("div");
+
+            const piece = position[r][c];
+            const squareName =
+                "abcdefgh"[c] + (8-r);
+
+            square.className =
+                "square " +
+                ((r+c)%2 === 0 ? "light" : "dark");
+
+            if (selected === squareName) {
+                square.classList.add("selected");
+            }
+
+            if (legalMoves.some(
+                move => move.to === squareName
+            )) {
+                square.classList.add("valid");
+            }
+
+            if (piece) {
+                const key = piece.color + piece.type;
+                square.textContent = symbols[key];
+
+                square.classList.add(
+                    piece.color === "w"
+                    ? "white-piece"
+                    : "black-piece"
+                );
+            }
+
+            square.onclick = () => handleClick(squareName);
+
+            boardElement.appendChild(square);
+        }
+    }
+
+    updateStatus();
+    updateHistory();
+}
+
+function updateStatus() {
+
+    if (chess.in_checkmate()) {
+        statusElement.textContent =
+            "Checkmate! " +
+            (chess.turn() === "w" ? "Black" : "White") +
+            " Wins!";
+        return;
+    }
+
+    if (chess.in_draw()) {
+        statusElement.textContent = "Game Draw!";
+        return;
+    }
+
+    if (thinking) {
+        statusElement.textContent = "Computer is thinking...";
+        return;
+    }
+
+    let message = chess.turn() === "w"
+        ? "White's Turn"
+        : "Black's Turn";
+
+    if (chess.in_check()) {
+        message += " - CHECK!";
+    }
+
+    if (isComputerTurn()) {
+        message = "Computer's Turn";
+    }
+
+    statusElement.textContent = message;
+}
+
+function updateHistory() {
+    const history = chess.history();
+
+    document.getElementById("moves").textContent =
+        history.length
+        ? history.join("  ")
+        : "No moves yet";
+}
+
+function handleClick(square) {
+
+    if (chess.game_over() || thinking) return;
+
+    if (isComputerTurn()) return;
+
+    const piece = chess.get(square);
+
+    if (selected) {
+
+        const moves = chess.moves({
+            square: selected,
+            verbose: true
+        });
+
+        const validMove = moves.find(
+            move => move.to === square
+        );
+
+        if (validMove) {
+
+            let promotion = "q";
+
+            if (validMove.flags.includes("p")) {
+                const choice = prompt(
+                    "Promote to Q, R, B or N?",
+                    "Q"
+                );
+
+                promotion = ["q","r","b","n"].includes(
+                    (choice || "q").toLowerCase()
+                ) ? (choice || "q").toLowerCase() : "q";
+            }
+
+            makeMove(selected, square, promotion);
+            return;
+        }
+    }
+
+    if (piece && piece.color === chess.turn()) {
+        selected = square;
+    } else {
+        selected = null;
+    }
+
+    render();
+}
+
+function makeMove(from, to, promotion = "q") {
+
+    const result = chess.move({
+        from: from,
+        to: to,
+        promotion: promotion
+    });
+
+    selected = null;
+
+    if (result) {
+        render();
+
+        if (!chess.game_over() && isComputerTurn()) {
+            computerMove();
+        }
+    }
+}
+
+// Computer AI
+function computerMove() {
+
+    if (chess.game_over()) return;
+
+    thinking = true;
+    render();
+
+    computerTimer = setTimeout(() => {
+
+        const moves = chess.moves({
+            verbose: true
+        });
+
+        if (!moves.length) {
+            thinking = false;
+            render();
+            return;
+        }
+
+        // Choose a legal move using a simple heuristic.
+        const values = {
+            p: 10,
+            n: 30,
+            b: 30,
+            r: 50,
+            q: 90,
+            k: 0
+        };
+
+        let bestScore = -Infinity;
+        let bestMoves = [];
+
+        for (const move of moves) {
+
+            let score = Math.random() * 2;
+
+            if (move.captured) {
+                score += values[move.captured] * 1.5;
+            }
+
+            if (move.promotion) {
+                score += values[move.promotion] * 1.5;
+            }
+
+            if (move.san.includes("+")) {
+                score += 4;
+            }
+
+            if (move.san.includes("#")) {
+                score += 1000;
+            }
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestMoves = [move];
+            } else if (score === bestScore) {
+                bestMoves.push(move);
+            }
+        }
+
+        const chosen =
+            bestMoves[Math.floor(Math.random() * bestMoves.length)];
+
+        thinking = false;
+
+        chess.move({
+            from: chosen.from,
+            to: chosen.to,
+            promotion: chosen.promotion || "q"
+        });
+
+        render();
+
+    }, 600);
+}
+
+function undoMove() {
+
+    if (thinking) {
+        clearTimeout(computerTimer);
+        thinking = false;
+    }
+
+    if (chess.history().length === 0) return;
+
+    chess.undo();
+
+    if (isComputerMode() &&
+        chess.history().length > 0 &&
+        chess.turn() === "b") {
+        chess.undo();
+    }
+
+    selected = null;
+    render();
+}
+
+function restartGame() {
+
+    clearTimeout(computerTimer);
+
+    chess.reset();
+
+    selected = null;
+    thinking = false;
+
+    render();
+}
+
+render();
+
+</script>
+
+</body>
+</html>
+
